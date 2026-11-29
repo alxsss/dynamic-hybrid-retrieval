@@ -109,6 +109,26 @@ def test_stale_epoch_is_reported_as_shard_failure() -> None:
         coordinator.search("query")
 
 
+def test_failure_drill_correlates_partial_response_and_shard_failure(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    coordinator = QueryCoordinator(
+        {"healthy": FakeShard("healthy", ()), "stale": FakeShard("stale", (), epoch=3)},
+        topology_epoch=4,
+        partial_policy=PartialResultPolicy.ALLOW_PARTIAL,
+    )
+    with caplog.at_level("INFO", logger="dynamic_hybrid_retrieval.coordinator"):
+        response = coordinator.search("query", request_id="drill-1")
+    assert response.partial
+    records = [vars(item) for item in caplog.records]
+    assert records
+    assert {item["request_id"] for item in records} == {"drill-1"}
+    assert {item["topology_epoch"] for item in records} == {4}
+    assert any(item["stage"] == "query_admission" for item in records)
+    assert any(item["stage"] == "shard_outcome" and item["shard_id"] == "stale" for item in records)
+    assert any(item["outcome"] == "partial" for item in records)
+
+
 def test_duplicate_transition_copy_is_deduplicated_but_disagreement_fails() -> None:
     same = result("doc-1", 1)
     coordinator = QueryCoordinator(

@@ -20,6 +20,7 @@ from dynamic_hybrid_retrieval.fusion import (
     RankedResult,
     reciprocal_rank_fusion,
 )
+from dynamic_hybrid_retrieval.observability import measured_admission, operation, record
 
 
 class PartialResultPolicy(StrEnum):
@@ -116,11 +117,18 @@ class QueryCoordinator:
     def _release_slot(slot: BoundedSemaphore, _: Future[ShardSearchResponse]) -> None:
         slot.release()
 
-    def search(self, query: str, *, limit: int = 10) -> DistributedSearchResponse:
-        with self._admission.admit():
-            return self._search(query, limit=limit)
+    def search(
+        self, query: str, *, limit: int = 10, request_id: str | None = None
+    ) -> DistributedSearchResponse:
+        with (
+            operation("search", request_id, self.topology_epoch) as correlation_id,
+            measured_admission(
+                self._admission, "query_admission", correlation_id, self.topology_epoch
+            ),
+        ):
+            return self._search(query, limit=limit, request_id=correlation_id)
 
-    def _search(self, query: str, *, limit: int) -> DistributedSearchResponse:
+    def _search(self, query: str, *, limit: int, request_id: str) -> DistributedSearchResponse:
         if not query.strip():
             raise ValueError("query cannot be empty")
         if limit < 1:
@@ -131,19 +139,23 @@ class QueryCoordinator:
         executor = ThreadPoolExecutor(max_workers=len(self.clients))
         futures: dict[Future[ShardSearchResponse], str] = {}
         failures: list[ShardFailure] = []
+
+        def search_shard(shard_id: str, client: ShardSearchClient) -> ShardSearchResponse:
+            with operation("shard_search", request_id, self.topology_epoch, shard_id):
+                return client.search(
+                    query,
+                    limit=per_shard_limit,
+                    deadline_monotonic=deadline,
+                    topology_epoch=self.topology_epoch,
+                )
+
         for shard_id, client in self.clients.items():
             slot = self._shard_slots[shard_id]
             if not slot.acquire(blocking=False):
                 failures.append(ShardFailure(shard_id, "shard capacity exhausted", False))
                 continue
             try:
-                future = executor.submit(
-                    client.search,
-                    query,
-                    limit=per_shard_limit,
-                    deadline_monotonic=deadline,
-                    topology_epoch=self.topology_epoch,
-                )
+                future = executor.submit(search_shard, shard_id, client)
             except BaseException:
                 slot.release()
                 executor.shutdown(wait=False, cancel_futures=True)
@@ -173,10 +185,18 @@ class QueryCoordinator:
             future.cancel()
         executor.shutdown(wait=False, cancel_futures=True)
         ordered_failures = tuple(sorted(failures, key=lambda item: item.shard_id))
+        for failure in ordered_failures:
+            outcome = "timeout" if failure.timed_out else "rejected_or_failed"
+            record(
+                "shard_outcome", started, request_id, self.topology_epoch, outcome, failure.shard_id
+            )
         if ordered_failures and self.partial_policy is PartialResultPolicy.FAIL_CLOSED:
             raise ScatterGatherError(ordered_failures)
         ordered_responses = sorted(responses, key=lambda item: item.shard_id)
-        results = self._merge(ordered_responses, limit=limit)
+        with operation("query_merge", request_id, self.topology_epoch):
+            results = self._merge(ordered_responses, limit=limit)
+        if ordered_failures:
+            record("search_result", started, request_id, self.topology_epoch, "partial")
         return DistributedSearchResponse(
             topology_epoch=self.topology_epoch,
             results=tuple(results),

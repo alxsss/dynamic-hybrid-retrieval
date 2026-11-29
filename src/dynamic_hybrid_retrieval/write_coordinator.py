@@ -10,6 +10,7 @@ from typing import Protocol
 from dynamic_hybrid_retrieval.admission import AdmissionGate
 from dynamic_hybrid_retrieval.event_log import EventLog, canonical_event_bytes
 from dynamic_hybrid_retrieval.models import IndexEvent
+from dynamic_hybrid_retrieval.observability import measured_admission, operation
 from dynamic_hybrid_retrieval.sharding import ShardMap
 
 
@@ -79,8 +80,17 @@ class WriteCoordinator:
         self._last_sequence = 0
         self._last_payload: bytes | None = None
 
-    def apply(self, event: IndexEvent, *, topology_epoch: int) -> WriteReceipt:
-        with self._admission.admit(), self._lock:
+    def apply(
+        self, event: IndexEvent, *, topology_epoch: int, request_id: str | None = None
+    ) -> WriteReceipt:
+        with operation("write", request_id, topology_epoch) as correlation_id:
+            return self._apply(event, topology_epoch=topology_epoch, request_id=correlation_id)
+
+    def _apply(self, event: IndexEvent, *, topology_epoch: int, request_id: str) -> WriteReceipt:
+        admission = measured_admission(
+            self._admission, "write_admission", request_id, topology_epoch
+        )
+        with admission, self._lock:
             assignment = self._topology.route(event.document_id)
             if topology_epoch != assignment.topology_epoch:
                 raise WriteRejected("topology epoch mismatch")
@@ -96,7 +106,9 @@ class WriteCoordinator:
             failed: list[str] = []
             for shard_id in assignment.all_shards:
                 try:
-                    self._clients[shard_id].append(event, topology_epoch=topology_epoch)
+                    stage = "primary_append" if shard_id == assignment.primary else "replica_append"
+                    with operation(stage, request_id, topology_epoch, shard_id):
+                        self._clients[shard_id].append(event, topology_epoch=topology_epoch)
                 except Exception:
                     failed.append(shard_id)
                     if shard_id == assignment.primary:

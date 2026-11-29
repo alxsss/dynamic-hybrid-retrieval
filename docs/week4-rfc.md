@@ -92,6 +92,16 @@ Priority classes, replication lag enforcement, and fairness benchmarks remain op
 
 ### Day 6: Distributed observability and failure drills
 
+Local coordinators emit structured INFO records through
+`dynamic_hybrid_retrieval.coordinator`. Records carry the request ID, epoch, stage, outcome,
+elapsed milliseconds, and shard ID where applicable. Query records cover admission, shard calls,
+merge time, partial responses, and errors. Write records cover total latency and primary and replica
+append attempts. A shard call can complete after the coordinator records a timeout.
+
+The stale-epoch drill verifies correlation across worker threads and the partial response.
+The reported shard timing measures the local client call. Shard queue and execution breakdowns,
+network trace propagation, and a metrics exporter remain future integration.
+
 - Add shard, replica, coordinator, and topology metrics.
 - Propagate request IDs and trace context across fan-out operations.
 - Inject slow, unavailable, stale, and corrupt shard behavior.
