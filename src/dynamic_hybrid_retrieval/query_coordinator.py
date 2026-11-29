@@ -8,8 +8,11 @@ from collections.abc import Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from enum import StrEnum
+from functools import partial
+from threading import BoundedSemaphore
 from typing import Protocol
 
+from dynamic_hybrid_retrieval.admission import AdmissionGate
 from dynamic_hybrid_retrieval.fusion import (
     FusedSearchResult,
     HybridConsistencyError,
@@ -85,6 +88,7 @@ class QueryCoordinator:
         partial_policy: PartialResultPolicy = PartialResultPolicy.FAIL_CLOSED,
         merge_strategy: ShardMergeStrategy = ShardMergeStrategy.SCORE,
         rrf_k: int = 60,
+        admission: AdmissionGate | None = None,
     ) -> None:
         if topology_epoch < 1:
             raise ValueError("topology epoch must be positive")
@@ -105,8 +109,18 @@ class QueryCoordinator:
         self.partial_policy = partial_policy
         self.merge_strategy = merge_strategy
         self.rrf_k = rrf_k
+        self._admission = admission or AdmissionGate(4, 8, timeout_seconds=0.05)
+        self._shard_slots = {shard_id: BoundedSemaphore(4) for shard_id in self.clients}
+
+    @staticmethod
+    def _release_slot(slot: BoundedSemaphore, _: Future[ShardSearchResponse]) -> None:
+        slot.release()
 
     def search(self, query: str, *, limit: int = 10) -> DistributedSearchResponse:
+        with self._admission.admit():
+            return self._search(query, limit=limit)
+
+    def _search(self, query: str, *, limit: int) -> DistributedSearchResponse:
         if not query.strip():
             raise ValueError("query cannot be empty")
         if limit < 1:
@@ -115,18 +129,31 @@ class QueryCoordinator:
         deadline = started + self.timeout_seconds
         per_shard_limit = max(limit, math.ceil(limit * self.overfetch_factor))
         executor = ThreadPoolExecutor(max_workers=len(self.clients))
-        futures: dict[Future[ShardSearchResponse], str] = {
-            executor.submit(
-                client.search,
-                query,
-                limit=per_shard_limit,
-                deadline_monotonic=deadline,
-                topology_epoch=self.topology_epoch,
-            ): shard_id
-            for shard_id, client in self.clients.items()
-        }
-        done, pending = wait(futures, timeout=self.timeout_seconds)
-        failures = [ShardFailure(futures[future], "deadline exceeded", True) for future in pending]
+        futures: dict[Future[ShardSearchResponse], str] = {}
+        failures: list[ShardFailure] = []
+        for shard_id, client in self.clients.items():
+            slot = self._shard_slots[shard_id]
+            if not slot.acquire(blocking=False):
+                failures.append(ShardFailure(shard_id, "shard capacity exhausted", False))
+                continue
+            try:
+                future = executor.submit(
+                    client.search,
+                    query,
+                    limit=per_shard_limit,
+                    deadline_monotonic=deadline,
+                    topology_epoch=self.topology_epoch,
+                )
+            except BaseException:
+                slot.release()
+                executor.shutdown(wait=False, cancel_futures=True)
+                raise
+            future.add_done_callback(partial(self._release_slot, slot))
+            futures[future] = shard_id
+        done, pending = wait(futures, timeout=max(0, deadline - time.monotonic()))
+        failures.extend(
+            ShardFailure(futures[future], "deadline exceeded", True) for future in pending
+        )
         responses: list[ShardSearchResponse] = []
         for future in done:
             shard_id = futures[future]

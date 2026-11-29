@@ -78,6 +78,14 @@ integration with the WAL write coordinator and live search are future work.
 
 ### Day 5: Backpressure and admission control
 
+The local coordinators have separate admission gates. By default, four queries or one write
+can run at once, with eight additional waiting requests per coordinator and a 50 ms wait budget.
+Full or expired requests raise `Overloaded`. Each query coordinator also caps outstanding calls
+at four per shard, including calls still running after the query deadline. Shard saturation
+uses the existing complete or partial response policy.
+
+Priority classes, replication lag enforcement, and fairness benchmarks remain open.
+
 - Bound write queues, query concurrency, memory, and replication lag.
 - Define overload responses and priority classes.
 - Measure fairness and recovery after overload.

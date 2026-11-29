@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from threading import Lock
 from typing import Protocol
 
+from dynamic_hybrid_retrieval.admission import AdmissionGate
 from dynamic_hybrid_retrieval.event_log import EventLog, canonical_event_bytes
 from dynamic_hybrid_retrieval.models import IndexEvent
 from dynamic_hybrid_retrieval.sharding import ShardMap
@@ -64,6 +65,7 @@ class WriteCoordinator:
         clients: Mapping[str, ShardWriteClient],
         *,
         quorum: int | None = None,
+        admission: AdmissionGate | None = None,
     ) -> None:
         factor = topology.replication_factor
         self._quorum = factor // 2 + 1 if quorum is None else quorum
@@ -72,12 +74,13 @@ class WriteCoordinator:
         self._topology = topology
         self._clients = dict(clients)
         self._lock = Lock()
+        self._admission = admission or AdmissionGate(1, 8, timeout_seconds=0.05)
         self._pending: bytes | None = None
         self._last_sequence = 0
         self._last_payload: bytes | None = None
 
     def apply(self, event: IndexEvent, *, topology_epoch: int) -> WriteReceipt:
-        with self._lock:
+        with self._admission.admit(), self._lock:
             assignment = self._topology.route(event.document_id)
             if topology_epoch != assignment.topology_epoch:
                 raise WriteRejected("topology epoch mismatch")
