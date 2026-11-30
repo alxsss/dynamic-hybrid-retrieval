@@ -39,6 +39,9 @@ Week 4 distributed partitioning and coordination is tracked in `docs/week4-rfc.m
 4. Verify the quickstart and container workflow from a clean checkout.
 5. Prepare the repository walkthrough, interview narrative, and evidence-backed résumé bullets.
 
+[Day 2 benchmark results](docs/week5-results.md) record the passing BM25 acceptance
+run and the hybrid load run's failed visibility and compaction checks.
+
 The Day 1 integration test partitions synthetic documents using rendezvous routing, builds three
 local dense indexes, and checks their merged top five against a single index for ten queries.
 Both sides use exact cosine search with the same embeddings. This isolates routing and merging
