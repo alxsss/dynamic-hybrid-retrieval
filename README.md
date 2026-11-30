@@ -31,6 +31,23 @@ Week 2's dense, hybrid, filtered, and evaluated retrieval is documented in
 operational hardening is tracked in `docs/week3-rfc.md`.
 Week 4 distributed partitioning and coordination is tracked in `docs/week4-rfc.md`.
 
+## Week 5 portfolio closeout
+
+1. Verify scatter-gather search over real shard-local indexes against a single-index reference.
+2. Run the acceptance and load workloads and record the configuration, results, and limits.
+3. Rehearse recovery and failure scenarios and document the observed outcomes.
+4. Verify the quickstart and container workflow from a clean checkout.
+5. Prepare the repository walkthrough, interview narrative, and evidence-backed résumé bullets.
+
+The Day 1 integration test partitions synthetic documents using rendezvous routing, builds three
+local dense indexes, and checks their merged top five against a single index for ten queries.
+Both sides use exact cosine search with the same embeddings. This isolates routing and merging
+from approximate candidate selection. The test runs in one process.
+
+```bash
+.venv/bin/pytest tests/test_sharded_search.py -vv
+```
+
 ## Development checks
 
 ```bash
