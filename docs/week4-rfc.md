@@ -1,6 +1,6 @@
 # Week 4 RFC: Distributed Indexing and Query Coordination
 
-Status: Days 1-4 implemented locally
+Status: Week 4 design review complete. Distributed components are local prototypes.
 
 ## Goal
 
@@ -108,9 +108,46 @@ network trace propagation, and a metrics exporter remain future integration.
 
 ### Day 7: Capacity plan and design review
 
-- Produce storage, QPS, update-rate, recovery, and rebalancing estimates.
-- Document consistency and availability tradeoffs.
-- Prepare an interview-ready architecture walkthrough and known-limitations review.
+The following worked example uses the two-node, four-logical-shard layout discussed in Week 4.
+Each shard has one primary and one replica on different hosts, so each host stores one full
+corpus copy. The routing prototype chooses shard IDs. The physical placement in this example
+assumes a separate host-placement policy. All rates and sizes below are planning assumptions.
+The 200 QPS target still needs validation against a representative distributed workload.
+
+| Budget | Assumptions | Planning estimate |
+|---|---|---|
+| Storage per host | A full generation is 10 GB. Keep an active, rollback, and candidate generation, plus 5 GB for WAL and scratch space. | 35 GB peak on each 50 GB SSD, leaving 15 GB free. |
+| Query fan-out | 200 user QPS and one call per logical shard. | 200 calls/s per shard and 800 calls/s total, before retries. |
+| Query concurrency | 200 QPS with 20 ms mean time occupying an admitted query slot. | 4 slots occupied on average. A four-slot cap leaves little margin for bursts or slow shards. |
+| Write amplification | 100 accepted events/s, two durable copies, 2 KB per encoded event. | 200 record appends/s and about 0.4 MB/s of total WAL payload, before filesystem overhead. |
+| Recovery | Load a 2.5 GB shard generation at 100 MB/s, then replay 20,000 events at 2,000 events/s. | About 35 seconds for one shard, plus service initialization and validation. |
+| Rebalancing | Copy 2 GB at an effective 50 MB/s. The affected stream receives 100 events/s and replay handles 500 events/s. | About 40 seconds to copy, then 10 seconds to close the 4,000-event backlog while writes continue. Final fencing and validation add separate time. |
+
+Recovery and rebalancing estimates assume dedicated effective bandwidth. Concurrent work and
+shared disks can reduce it. Measure generation size on disk, WAL growth, replay throughput,
+and end-to-end cutover pauses. In a query load test, sweep offered traffic around 200 QPS and
+record successful QPS, p95/p99, admission rejections, per-shard saturation, and partial responses.
+Repeat with a slow shard and during compaction. With one host down, the survivor holds every
+logical shard in this layout. A two-copy majority still requires both copies for a write
+acknowledgement. Read failover needs replica selection and verified freshness.
+
+#### Design review walkthrough
+
+1. Route each mutation by document ID under a specific topology epoch. Discuss who owns the
+   epoch and how a stale writer is fenced.
+2. Persist the mutation on the primary and collect durable replica acknowledgements. Explain
+   the ambiguous outcome when a quorum fails after the primary has written.
+3. Fan a search out to one serving copy per logical shard. Merge under the deadline and expose
+   partial outcomes explicitly. Score merging requires comparable scores across shards.
+4. Stage the new ownership, replay committed changes, then verify and publish the new epoch.
+   Explain how the fence protects writes at cutover and how a higher epoch restores old placement.
+5. Use admission, shard-call, and merge timing to identify the limiting stage. A slow shard can
+   occupy coordinator slots and trigger rejections upstream.
+
+The modules model these steps separately. Production integration still needs a durable topology
+authority, network transports, committed-event publication and replica repair, replica-aware
+reads, durable migration checkpoints, and shard-side telemetry. The storage, latency, recovery,
+and availability budgets must be verified on that integrated deployment.
 
 ## Day 1 design
 
