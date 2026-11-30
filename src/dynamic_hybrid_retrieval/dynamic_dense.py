@@ -233,6 +233,8 @@ class DynamicHNSWIndex:
                     len(self._delta_documents),
                     limit if document_filter is None else max(limit * 2, 16),
                 )
+                if exact:
+                    delta_limit = len(self._delta_documents)
                 while delta_limit:
                     matches = self._delta_index.search(
                         query_vector[0],

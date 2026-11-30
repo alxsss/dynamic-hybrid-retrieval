@@ -109,7 +109,9 @@ def run_load_test(root: str | Path, config: LoadTestConfig) -> LoadTestReport:
                 if event.operation is Operation.UPSERT:
                     visible = any(
                         item.document_id == event.document_id and item.version == event.version
-                        for item in hybrid.search(event_marker(event.sequence_number), limit=1)
+                        for item in hybrid.search_lexical(
+                            event_marker(event.sequence_number), limit=1
+                        )
                     )
                     if not visible:
                         errors.append(f"event {event.sequence_number} not visible")

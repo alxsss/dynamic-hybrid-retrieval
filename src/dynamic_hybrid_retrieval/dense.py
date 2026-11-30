@@ -165,6 +165,9 @@ class HNSWIndex:
             len(self._documents),
             limit if document_filter is None else max(limit * 2, 16),
         )
+        if exact:
+            # Include ties beyond the cutoff before applying the document-ID tie break.
+            candidate_count = len(self._documents)
         while True:
             matches = self._index.search(
                 query_vector[0],

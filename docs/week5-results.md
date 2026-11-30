@@ -40,3 +40,17 @@ for each rerun.
 The report's zero freshness threshold violations count probe durations above one second.
 The top-1 visibility failures are recorded separately as worker errors. This run
 does not verify the freshness target or establish sustainable QPS.
+
+## Day 3 recovery rerun
+
+Exact dense search now sorts all candidates before applying the cutoff so tied
+scores are resolved consistently across baseline and delta layouts. This adds
+work to exact search. Approximate search still uses bounded candidate retrieval.
+The freshness probe now checks the updated ID and version via the unique marker
+in lexical search. Concurrent reader traffic still uses hybrid search.
+
+Repeat the Day 2 hybrid command with `--output .local/week5-day3`. On this run,
+the command exited 0 with no worker errors, no freshness threshold violations,
+no returned deletes in the probes, and equivalent recovered results for the
+sampled queries. The marker probe verifies lexical visibility. Hybrid top-1
+ranking quality remains a separate evaluation.
