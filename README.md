@@ -32,6 +32,20 @@ operational hardening is tracked in `docs/week3-rfc.md`.
 Week 4 distributed partitioning and coordination is tracked in `docs/week4-rfc.md`.
 
 ## Week 5 portfolio closeout
+### Repository walkthrough
+
+Start with [the service guide](docs/service.md) to initialize the 16-document evaluation
+corpus and run an HTTP search. Then follow an update through the checksummed WAL and
+the BM25 and HNSW deltas. Search masks old versions and deletions while compaction
+builds a replacement generation. The generation manifest switches both baselines
+together, and restart replays events after the generation's high-water sequence.
+The [WAL guide](docs/wal-lifecycle.md) explains retention and rollback.
+
+The [benchmark results](docs/week5-results.md) cover the 100,000-document BM25 acceptance
+run and the smaller concurrent hybrid workload. The [release guide](docs/release.md)
+records the verified clean install and non-root Docker workflow. The
+[distributed design](docs/week4-rfc.md) covers routing, quorum writes, scatter-gather,
+and rebalancing. Those components run as local prototypes.
 
 1. Verify scatter-gather search over real shard-local indexes against a single-index reference.
 2. Run the acceptance and load workloads and record the configuration, results, and limits.
